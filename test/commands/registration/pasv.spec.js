@@ -68,4 +68,32 @@ describe(CMD, function () {
       expect(client.reply.args[0]).to.eql([425, 'no address']);
     });
   });
+
+  describe('the passive server', () => {
+    let close;
+
+    beforeEach(() => {
+      close = sandbox.spy();
+      PassiveConnector.prototype.setupServer.callsFake(function () {
+        this.dataServer = {close};
+        return Promise.resolve({address: () => ({port: 12345})});
+      });
+    });
+
+    it('// successful | stays open for the data connection', () => {
+      return pasv().then(() => {
+        expect(close.callCount).to.equal(0);
+      });
+    });
+
+    it('// unsuccessful | is closed when the pasv_url function throws', () => {
+      client.server.options.pasv_url = () => {
+        throw new Error('no address');
+      };
+      return pasv().then(() => {
+        expect(client.reply.args[0]).to.eql([425, 'no address']);
+        expect(close.callCount).to.equal(1);
+      });
+    });
+  });
 });

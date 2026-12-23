@@ -30,6 +30,7 @@ module.exports = {
     })
     .catch((err) => {
       log.error(err);
+      this.connector.end();
       return this.reply(err.code || 425, err.message);
     });
   },
