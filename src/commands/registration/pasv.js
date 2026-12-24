@@ -1,3 +1,5 @@
+const Promise = require('bluebird');
+
 const PassiveConnector = require('../../connector/passive');
 const {isLocalIP} = require('../../helpers/is-local');
 
@@ -11,12 +13,15 @@ module.exports = {
     this.connector = new PassiveConnector(this);
     return this.connector.setupServer()
     .then((server) => {
-      let address = this.server.options.pasv_url;
-      // Allow connecting from local
-      if (isLocalIP(this.ip)) {
-        address = this.ip;
-      }
       const {port} = server.address();
+      const pasvUrl = this.server.options.pasv_url;
+      if (typeof pasvUrl === 'function') {
+        return Promise.try(() => pasvUrl(this.ip)).then((address) => ({address, port}));
+      }
+      // Allow connecting from local
+      return {address: isLocalIP(this.ip) ? this.ip : pasvUrl, port};
+    })
+    .then(({address, port}) => {
       const host = address.replace(/\./g, ',');
       const portByte1 = port / 256 | 0;
       const portByte2 = port % 256;
@@ -25,6 +30,7 @@ module.exports = {
     })
     .catch((err) => {
       log.error(err);
+      this.connector.end();
       return this.reply(err.code || 425, err.message);
     });
   },

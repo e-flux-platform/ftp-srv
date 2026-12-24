@@ -62,7 +62,7 @@ export interface FtpServerOptions {
     url?: string,
     pasv_min?: number,
     pasv_max?: number,
-    pasv_url?: string,
+    pasv_url?: string | ((remoteAddress: string) => string | Promise<string>),
     greeting?: string | string[],
     tls?: tls.SecureContextOptions | false,
     anonymous?: boolean,

@@ -82,6 +82,8 @@ _Note:_ The hostname must be the external IP address to accept external connecti
 The hostname to provide a client when attempting a passive connection (`PASV`).  
 If not provided, clients can only connect using an `Active` connection.
 
+When clients reach the server through different addresses, pass a function instead. It gets the remote address of the client and returns the address to reply with, or a promise of it. It is also called for local clients, which otherwise get their own address.
+
 #### `pasv_min`
 
 Tne starting port to accept passive connections.  
