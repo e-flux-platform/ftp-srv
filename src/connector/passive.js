@@ -1,3 +1,4 @@
+const _ = require("lodash");
 const net = require("net");
 const tls = require("tls");
 const ip = require("ip");
@@ -20,21 +21,36 @@ class Passive extends Connector {
         new errors.ConnectorError("Passive server not setup")
       );
 
+    const deadline = Date.now() + timeout;
     const checkSocket = () => {
-      if (
-        this.dataServer &&
-        this.dataServer.listening &&
-        this.dataSocket &&
-        this.dataSocket.connected
-      ) {
+      if (this.dataServer && this.dataSocket && this.dataSocket.connected) {
         return Promise.resolve(this.dataSocket);
+      }
+      if (Date.now() >= deadline) {
+        return Promise.reject(new Promise.TimeoutError("operation timed out"));
       }
       return Promise.resolve()
         .delay(delay)
         .then(() => checkSocket());
     };
 
-    return checkSocket().timeout(timeout);
+    return checkSocket();
+  }
+
+  // Whether a data connection may come from this address. By default it has to be the address of the control
+  // connection, or anyone who finds the port first gets the transfer. `pasv_peer_check` can be a function for the
+  // setups where one client shows up with several addresses, or false.
+  allows(remoteAddress) {
+    const check = _.get(this.server, "options.pasv_peer_check", true);
+    if (!check) return true;
+    try {
+      const controlAddress = this.connection.commandSocket.remoteAddress;
+      if (typeof check === "function") return !!check(controlAddress, remoteAddress);
+      return ip.isEqual(controlAddress, remoteAddress);
+    } catch (err) {
+      this.log.error(err, "Could not compare the addresses of a data connection");
+      return false;
+    }
   }
 
   setupServer() {
@@ -42,21 +58,36 @@ class Passive extends Connector {
     return this.server.getNextPasvPort().then((port) => {
       this.dataSocket = null;
       let idleServerTimeout;
+      let admitted = false;
+      const dataTimeout = _.get(this.server, "options.data_timeout", 0);
+
+      // Runs for the TCP connection, before a TLS handshake. A connection that is not let in is dropped without a
+      // word to the client on the control connection, which goes on waiting for its own.
+      const admit = (socket) => {
+        if (admitted || !this.allows(socket.remoteAddress)) {
+          this.log.warn(
+            {
+              pasv_connection: socket.remoteAddress,
+              cmd_connection: this.connection.commandSocket.remoteAddress,
+            },
+            "Data connection refused"
+          );
+          socket.destroy();
+          return;
+        }
+        admitted = true;
+        // The listener has its one connection, so the port is free for the next PASV from here on.
+        dataServer.close();
+      };
 
       const connectionHandler = (socket) => {
-        /*
-        if (!ip.isEqual(this.connection.commandSocket.remoteAddress, socket.remoteAddress)) {
-          this.log.error({
-            pasv_connection: socket.remoteAddress,
-            cmd_connection: this.connection.commandSocket.remoteAddress
-          }, 'Connecting addresses do not match');
-
-          socket.destroy();
-          return this.connection.reply(550, 'Remote addresses do not match')
-          .finally(() => this.connection.close());
-        }
-        */
+        if (socket.destroyed) return;
         clearTimeout(idleServerTimeout);
+        if (dataTimeout > 0) {
+          socket.setTimeout(dataTimeout, () =>
+            socket.destroy(new Error("Data connection timed out"))
+          );
+        }
 
         this.log.trace(
           { port, remoteAddress: socket.remoteAddress },
@@ -86,11 +117,15 @@ class Passive extends Connector {
         this.connection.secure ? this.server.options.tls : {},
         { pauseOnConnect: true }
       );
-      this.dataServer = (this.connection.secure ? tls : net).createServer(
-        serverOptions,
+      const dataServer = (this.connection.secure ? tls : net).createServer(
+        serverOptions
+      );
+      dataServer.on("connection", admit);
+      dataServer.on(
+        this.connection.secure ? "secureConnection" : "connection",
         connectionHandler
       );
-      this.dataServer.maxConnections = 1;
+      this.dataServer = dataServer;
 
       this.dataServer.on(
         "error",
@@ -102,9 +137,11 @@ class Passive extends Connector {
             error: err,
           })
       );
-      this.dataServer.once("close", () => {
+      // Fires once the listener is closed and its connection has ended, which can be after this connector was set up
+      // again.
+      dataServer.once("close", () => {
         this.log.trace("Passive server closed");
-        this.end();
+        if (!this.dataServer || this.dataServer === dataServer) this.end();
       });
 
       if (this.connection.secure) {

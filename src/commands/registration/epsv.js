@@ -3,6 +3,7 @@ const PassiveConnector = require('../../connector/passive');
 module.exports = {
   directive: 'EPSV',
   handler: function ({log}) {
+    this.connector.end();
     this.connector = new PassiveConnector(this);
     return this.connector.setupServer()
     .then((server) => {

@@ -115,27 +115,94 @@ describe('Connector - Passive //', function () {
     });
   });
 
-  it('refuses connection with different remote address', function (done) {
-    sandbox.stub(mockConnection.commandSocket, 'remoteAddress').value('bad');
-
-    let passive = new PassiveConnector(mockConnection);
-    passive.setupServer()
-    .then(() => {
-      expect(passive.dataServer).to.exist;
-
-      const {port} = passive.dataServer.address();
-      net.createConnection(port);
-      passive.dataServer.once('connection', () => {
+  describe('a connection from another address than the control connection', function () {
+    let passive;
+    function connectFromElsewhere() {
+      sandbox.stub(mockConnection.commandSocket, 'remoteAddress').value('10.0.0.1');
+      passive = new PassiveConnector(mockConnection);
+      return passive.setupServer()
+      .then(() => new Promise((resolve) => {
+        const socket = net.createConnection(passive.dataServer.address().port, host);
+        let closed = false;
+        socket.on('error', () => {});
+        socket.once('close', () => {
+          closed = true;
+        });
+        // Long enough for the server to have closed the connection, if it is going to.
         setTimeout(() => {
-          expect(passive.connection.reply.callCount).to.equal(1);
-          expect(passive.connection.reply.args[0][0]).to.equal(550);
-
-          passive.end();
-          done();
+          socket.destroy();
+          resolve(closed);
         }, 100);
+      }));
+    }
+    afterEach(() => {
+      passive.end();
+      delete mockConnection.server.options;
+    });
+
+    it('is dropped, and the listener waits on', function () {
+      return connectFromElsewhere()
+      .then((closed) => {
+        expect(closed).to.equal(true);
+        expect(passive.dataSocket).to.equal(null);
+        expect(passive.dataServer.listening).to.equal(true);
+        expect(passive.connection.close.callCount).to.equal(0);
       });
+    });
+
+    it('is accepted when pasv_peer_check is false', function () {
+      mockConnection.server.options = {pasv_peer_check: false};
+      return connectFromElsewhere()
+      .then((closed) => {
+        expect(closed).to.equal(false);
+        expect(passive.dataSocket).to.exist;
+      });
+    });
+
+    it('is accepted when the pasv_peer_check function says so', function () {
+      const seen = [];
+      mockConnection.server.options = {
+        pasv_peer_check: (controlAddress, dataAddress) => {
+          seen.push([controlAddress, dataAddress]);
+          return true;
+        }
+      };
+      return connectFromElsewhere()
+      .then((closed) => {
+        expect(closed).to.equal(false);
+        expect(passive.dataSocket).to.exist;
+        expect(seen.length).to.equal(1);
+        expect(seen[0][0]).to.equal('10.0.0.1');
+        expect(seen[0][1]).to.match(/127\.0\.0\.1$/);
+      });
+    });
+  });
+
+  it('stops looking for the connection once waitForConnection has timed out', function () {
+    const passive = new PassiveConnector(mockConnection);
+    const delaySpy = sandbox.spy(Promise.prototype, 'delay');
+    return passive.setupServer()
+    .then(() => passive.waitForConnection({timeout: 50, delay: 10}))
+    .then(() => {
+      throw new Error('Expected a timeout');
+    }, (err) => {
+      expect(err).to.be.instanceOf(Promise.TimeoutError);
+      const calls = delaySpy.callCount;
+      return new Promise((resolve) => setTimeout(resolve, 100))
+      .then(() => expect(delaySpy.callCount).to.equal(calls));
     })
-    .catch(done);
+    .finally(() => passive.end());
+  });
+
+  it('leaves the connection with a connector of its own', function () {
+    const passive = new PassiveConnector(mockConnection);
+    mockConnection.connector = passive;
+    return passive.setupServer()
+    .then(() => {
+      passive.end();
+      expect(mockConnection.connector).to.not.equal(passive);
+      expect(mockConnection.connector.connection).to.equal(mockConnection);
+    });
   });
 
   it('accepts connection', function () {
@@ -145,7 +212,7 @@ describe('Connector - Passive //', function () {
       expect(passive.dataServer).to.exist;
 
       const {port} = passive.dataServer.address();
-      net.createConnection(port);
+      net.createConnection(port, host);
       return passive.waitForConnection();
     })
     .then(() => {

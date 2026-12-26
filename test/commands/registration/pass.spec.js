@@ -9,6 +9,7 @@ describe(CMD, function () {
   const mockClient = {
     reply: () => {},
     login: () => {},
+    close: () => {},
     server: {options: {anonymous: false}},
     username: 'anonymous'
   };
@@ -19,6 +20,7 @@ describe(CMD, function () {
 
     sandbox.stub(mockClient, 'reply').resolves();
     sandbox.stub(mockClient, 'login').resolves();
+    sandbox.stub(mockClient, 'close').resolves();
   });
   afterEach(() => {
     sandbox.restore();
@@ -29,6 +31,7 @@ describe(CMD, function () {
     .then(() => {
       expect(mockClient.reply.args[0][0]).to.equal(230);
       expect(mockClient.login.args[0]).to.eql(['anonymous', 'pass']);
+      expect(mockClient.close.callCount).to.equal(0);
     });
   });
 
@@ -51,6 +54,7 @@ describe(CMD, function () {
     return cmdFn({log, command: {arg: 'bad', directive: CMD}})
     .then(() => {
       expect(mockClient.reply.args[0][0]).to.equal(530);
+      expect(mockClient.close.args).to.eql([[0]]);
     });
   });
 

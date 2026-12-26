@@ -14,7 +14,9 @@ module.exports = {
     })
     .catch((err) => {
       log.error(err);
-      return this.reply(530, err.message || 'Authentication failed');
+      // No second try on the same connection: a client that guesses has to connect again for each one.
+      return this.reply(530, err.message || 'Authentication failed')
+      .then(() => this.close(0));
     });
   },
   syntax: '{{cmd}} <password>',

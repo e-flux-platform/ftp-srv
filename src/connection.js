@@ -25,6 +25,8 @@ class FtpConnection extends EventEmitter {
     this.connector = new BaseConnector(this);
 
     this._buffer = "";
+    this._running = 0;
+    this._closed = false;
     this.commandSocket = options.socket;
     this.commandSocket.on("error", (err) => {
       this.log.error(err, "Client error");
@@ -35,31 +37,71 @@ class FtpConnection extends EventEmitter {
       });
     });
     this.commandSocket.on("data", this._handleData.bind(this));
-    this.commandSocket.on("timeout", () => {
-      this.log.trace("Client timeout");
-      this.close();
-    });
     this.commandSocket.on("close", () => {
+      this._closed = true;
+      clearTimeout(this._loginTimer);
+      clearTimeout(this._idleTimer);
       if (this.connector) this.connector.end();
       if (this.commandSocket && !this.commandSocket.destroyed)
         this.commandSocket.destroy();
       this.removeAllListeners();
     });
+
+    const loginTimeout = _.get(this.server, "options.login_timeout", 0);
+    if (loginTimeout > 0) {
+      this._loginTimer = setTimeout(() => {
+        if (!this.authenticated) this.close(421, "Timeout");
+      }, loginTimeout);
+    }
+    this._restartIdleTimer();
   }
 
   _handleData(data) {
-    if (!data.toString(this.encoding).match(/\r\n$/)) {
-      this._buffer += data.toString(this.encoding);
+    if (this._closed) return;
+    const lines = (this._buffer + data.toString(this.encoding)).split("\r\n");
+    this._buffer = lines.pop();
+
+    const maxLineLength = _.get(this.server, "options.max_line_length", 0);
+    if (
+      maxLineLength > 0 &&
+      lines.concat(this._buffer).some((line) => line.length > maxLineLength)
+    ) {
+      this._buffer = "";
+      return this.close(500, "Line too long");
+    }
+
+    const messages = _.compact(lines);
+    if (!messages.length) return;
+    this.log.trace(messages);
+    return Promise.mapSeries(messages, (message) => {
+      // A command that closed the connection, such as a failed login, drops the ones that came with it.
+      if (this._closed) return;
+      this._running++;
+      clearTimeout(this._idleTimer);
+      return Promise.try(() => this.commands.handle(message)).finally(() => {
+        this._running--;
+        if (this._running === 0) this._restartIdleTimer();
+      });
+    });
+  }
+
+  // The `timeout` option counts the time without a command running, so a transfer can take as long as it needs.
+  // A draining server allows a shorter time: enough for a client to quit after its transfer, or to start the one
+  // it logged in for.
+  _restartIdleTimer() {
+    clearTimeout(this._idleTimer);
+    if (this._closed || this._running > 0) return;
+    if (this.server.draining) {
+      this._idleTimer = setTimeout(
+        () => this.close(421, "Service closing"),
+        this.server.drainIdle
+      );
       return;
     }
-    const messages = _.compact(
-      (this._buffer + data.toString(this.encoding)).split("\r\n")
-    );
-    this._buffer = "";
-    this.log.trace(messages);
-    return Promise.mapSeries(messages, (message) =>
-      this.commands.handle(message)
-    );
+    const timeout = _.get(this.server, "options.timeout", 0);
+    if (timeout > 0) {
+      this._idleTimer = setTimeout(() => this.close(421, "Timeout"), timeout);
+    }
   }
 
   get ip() {
@@ -85,6 +127,7 @@ class FtpConnection extends EventEmitter {
   }
 
   close(code = 421, message = "Closing connection") {
+    this._closed = true;
     return Promise.resolve(code)
       .then((_code) => _code && this.reply(_code, message))
       .finally(() => this.commandSocket && this.commandSocket.destroy());
