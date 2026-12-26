@@ -9,6 +9,9 @@ const Commands = require("./commands");
 const errors = require("./errors");
 const DEFAULT_MESSAGE = require("./messages");
 
+// How long a client gets to take the reply that closes its connection.
+const CLOSE_TIMEOUT = 5000;
+
 class FtpConnection extends EventEmitter {
   constructor(server, options) {
     super();
@@ -44,7 +47,6 @@ class FtpConnection extends EventEmitter {
       if (this.connector) this.connector.end();
       if (this.commandSocket && !this.commandSocket.destroyed)
         this.commandSocket.destroy();
-      this.removeAllListeners();
     });
 
     const loginTimeout = _.get(this.server, "options.login_timeout", 0);
@@ -128,9 +130,15 @@ class FtpConnection extends EventEmitter {
 
   close(code = 421, message = "Closing connection") {
     this._closed = true;
+    const destroy = () => this.commandSocket && this.commandSocket.destroy();
+    // A client that does not read never takes the reply, and would keep its connection.
+    const timer = setTimeout(destroy, CLOSE_TIMEOUT);
     return Promise.resolve(code)
       .then((_code) => _code && this.reply(_code, message))
-      .finally(() => this.commandSocket && this.commandSocket.destroy());
+      .finally(() => {
+        clearTimeout(timer);
+        destroy();
+      });
   }
 
   login(username, password) {

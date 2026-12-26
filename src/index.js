@@ -88,7 +88,11 @@ class FtpServer extends EventEmitter {
       this._refused.add(socket);
       // A TLS listener has no way to say why before the handshake.
       if (this.isTLS) socket.destroy();
-      else socket.end('421 Too many connections from your address\r\n', () => socket.destroy());
+      else {
+        // The client can be gone already, and the failed write is not worth the process.
+        socket.on('error', () => {});
+        socket.end('421 Too many connections from your address\r\n', () => socket.destroy());
+      }
       return;
     }
     this._addresses.set(address, count);

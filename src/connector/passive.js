@@ -151,17 +151,21 @@ class Passive extends Connector {
       }
 
       return new Promise((resolve, reject) => {
-        this.dataServer.listen(port, this.server.url.hostname, (err) => {
-          if (err) reject(err);
-          else {
-            idleServerTimeout = setTimeout(
-              () => this.closeServer(),
-              CONNECT_TIMEOUT
-            );
+        // Another connection can take the port between the search for it and this listen.
+        const failed = () => {
+          if (this.dataServer === dataServer) this.dataServer = null;
+          reject(new errors.ConnectorError("Unable to listen on a passive port", 425));
+        };
+        dataServer.once("error", failed);
+        dataServer.listen(port, this.server.url.hostname, () => {
+          dataServer.removeListener("error", failed);
+          idleServerTimeout = setTimeout(
+            () => this.closeServer(),
+            CONNECT_TIMEOUT
+          );
 
-            this.log.debug({ port }, "Passive connection listening");
-            resolve(this.dataServer);
-          }
+          this.log.debug({ port }, "Passive connection listening");
+          resolve(dataServer);
         });
       });
     });

@@ -1,10 +1,13 @@
 /* eslint no-unused-expressions: 0 */
 const {expect} = require('chai');
+const sinon = require('sinon');
 const bunyan = require('bunyan');
 const net = require('net');
-const {PassThrough, Readable} = require('stream');
+const EventEmitter = require('events');
+const {PassThrough, Readable, Writable} = require('stream');
 
 const FtpServer = require('../src');
+const Connection = require('../src/connection');
 
 const HOST = '127.0.0.1';
 const PORT = 8890;
@@ -17,11 +20,15 @@ describe('Limits and drain', function () {
   const log = bunyan.createLogger({name: 'limits-test', level: bunyan.FATAL + 1});
   let server;
   let logins;
-  // What the file system of the test hands out for the next RETR.
+  // What the file system of the test hands out for the next RETR and the next STOR.
   let readStream;
+  let writeStream;
+  // The transfers the connections reported, as [command, error].
+  let transfers;
 
   function startServer(options = {}) {
     logins = 0;
+    transfers = [];
     server = new FtpServer(Object.assign({
       log,
       url: `ftp://${HOST}:${PORT}`,
@@ -29,13 +36,15 @@ describe('Limits and drain', function () {
       pasv_min: PASV_MIN,
       pasv_max: PASV_MAX
     }, options));
-    server.on('login', ({password}, resolve, reject) => {
+    server.on('login', ({connection, password}, resolve, reject) => {
       logins++;
       if (password !== 'test') return reject(new Error('Access denied'));
+      ['RETR', 'STOR'].forEach((command) => connection.on(command, (err) => transfers.push([command, err])));
       resolve({
         fs: {
           get: () => ({isDirectory: () => false, size: 0, mtime: new Date()}),
-          read: () => readStream
+          read: () => readStream,
+          write: () => writeStream
         }
       });
     });
@@ -263,6 +272,18 @@ describe('Limits and drain', function () {
       expect(second.text).to.not.match(/^220/m);
     });
 
+    it('survives a client that is gone before it is told so', async () => {
+      await startServer({max_connections_per_ip: 1});
+      const first = connect();
+      await first.waitFor(/^220/m);
+      // A socket whose peer has reset: the write of the refusal fails.
+      const gone = new EventEmitter();
+      gone.remoteAddress = first.socket.remoteAddress;
+      gone.destroy = () => {};
+      gone.end = () => gone.emit('error', Object.assign(new Error('write EPIPE'), {code: 'EPIPE'}));
+      expect(() => server.admit(gone)).to.not.throw();
+    });
+
     it('accepts an address again once its connections are gone', async () => {
       await startServer({max_connections_per_ip: 1});
       const first = connect();
@@ -310,6 +331,101 @@ describe('Limits and drain', function () {
         expect(await passivePort(client)).to.equal(PASV_MAX);
       } finally {
         taken.forEach((blocker) => blocker.close());
+      }
+    });
+  });
+
+  describe('connections that go away', function () {
+    async function startDownload() {
+      await startServer();
+      const client = await login();
+      const data = await connectData(await passivePort(client));
+      readStream = new PassThrough();
+      client.send('RETR file');
+      await client.waitFor(/^150/m);
+      readStream.write('one');
+      await until(() => data.text === 'one', 'the first part');
+      return {client, data};
+    }
+
+    async function startUpload() {
+      await startServer();
+      const client = await login();
+      const data = await connectData(await passivePort(client));
+      const received = [];
+      writeStream = new Writable({
+        write(chunk, encoding, callback) {
+          received.push(chunk.toString());
+          callback();
+        }
+      });
+      client.send('STOR file');
+      await client.waitFor(/^150/m);
+      data.socket.write('one');
+      await until(() => received.join('') === 'one', 'the first part');
+      return {client, data};
+    }
+
+    it('ends a download whose data connection closes while there is nothing to send', async () => {
+      const {client, data} = await startDownload();
+      data.socket.destroy();
+      await client.waitFor(/^551 Data connection closed/m);
+      expect(readStream.destroyed).to.equal(true);
+      expect(transfers).to.have.length(1);
+      expect(transfers[0][1]).to.be.an('error');
+    });
+
+    it('takes the next command after such a download', async () => {
+      const {client, data} = await startDownload();
+      data.socket.destroy();
+      await client.waitFor(/^551 /m);
+      client.send('NOOP');
+      await client.waitFor(/^200 /m);
+    });
+
+    it('ends a download whose control connection closes', async () => {
+      const {client} = await startDownload();
+      client.socket.destroy();
+      await until(() => readStream.destroyed, 'the source to be closed');
+      await until(() => transfers.length === 1, 'the transfer to be reported');
+      expect(transfers[0][1]).to.be.an('error');
+    });
+
+    it('ends an upload whose control connection closes', async () => {
+      const {client} = await startUpload();
+      client.socket.destroy();
+      await until(() => writeStream.destroyed, 'the destination to be closed');
+      await until(() => transfers.length === 1, 'the transfer to be reported');
+      expect(transfers[0][1]).to.be.an('error');
+    });
+
+    it('still completes an upload whose client closes its data connection at the end', async () => {
+      const {client, data} = await startUpload();
+      data.socket.end('two');
+      await client.waitFor(/^226/m);
+      expect(writeStream.writableFinished).to.equal(true);
+      expect(transfers).to.deep.equal([['STOR', null]]);
+    });
+
+    it('closes a connection whose client does not take the reply', () => {
+      const clock = sinon.useFakeTimers();
+      try {
+        const socket = new EventEmitter();
+        Object.assign(socket, {
+          writable: true,
+          remoteAddress: HOST,
+          address: () => ({port: PORT}),
+          // The buffers are full: this write never completes.
+          write: () => false,
+          destroy: sinon.spy()
+        });
+        const connection = new Connection({options: {}, emit: () => {}}, {log, socket});
+        connection.close(421, 'Timeout');
+        expect(socket.destroy.called).to.equal(false);
+        clock.tick(5000);
+        expect(socket.destroy.called).to.equal(true);
+      } finally {
+        clock.restore();
       }
     });
   });

@@ -194,6 +194,27 @@ describe('Connector - Passive //', function () {
     .finally(() => passive.end());
   });
 
+  it('fails when it cannot listen on the port it was given', function () {
+    const taken = net.createServer();
+    return new Promise((resolve) => taken.listen(0, resolve))
+    .then(() => {
+      sandbox.stub(mockConnection.server, 'getNextPasvPort').value(() => Promise.resolve(taken.address().port));
+      mockConnection.server.emit = () => {};
+      const passive = new PassiveConnector(mockConnection);
+      return passive.setupServer()
+      .then(() => {
+        throw new Error('Expected a rejection');
+      }, (err) => {
+        expect(err.name).to.equal('ConnectorError');
+        expect(passive.dataServer).to.equal(null);
+      });
+    })
+    .finally(() => {
+      delete mockConnection.server.emit;
+      taken.close();
+    });
+  });
+
   it('leaves the connection with a connector of its own', function () {
     const passive = new PassiveConnector(mockConnection);
     mockConnection.connector = passive;
