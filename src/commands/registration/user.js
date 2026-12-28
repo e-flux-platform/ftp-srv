@@ -15,7 +15,9 @@ module.exports = {
       })
       .catch((err) => {
         log.error(err);
-        return this.reply(530, err.message || 'Authentication failed');
+        // As after a wrong password: the connection would otherwise take a PASS for the same user.
+        return this.reply(530, err.message || 'Authentication failed')
+        .then(() => this.close(0));
       });
     }
     return this.reply(331);

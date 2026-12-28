@@ -229,6 +229,16 @@ describe('Limits and drain', function () {
       await client.waitForClose();
     });
 
+    it('closes the connection after a failed login of an anonymous user, before it can try a password', async () => {
+      await startServer({anonymous: true});
+      const client = connect();
+      await client.waitFor(/^220/m);
+      client.send('USER anonymous');
+      await client.waitFor(/^530 /m);
+      await client.waitForClose();
+      expect(logins).to.equal(1);
+    });
+
     it('drops the commands that follow a failed login in the same segment', async () => {
       await startServer();
       const client = connect();
