@@ -88,7 +88,7 @@ When clients reach the server through different addresses, pass a function inste
 
 Who may make the data connection of a passive transfer. By default only the address of the control connection may: without that, whoever connects to the passive port first gets the transfer. A connection from another address is dropped, and the listener waits on for the client.
 
-Pass a function when one client can show up with several addresses, such as behind a pool of NAT addresses. It gets the remote address of the control connection and that of the data connection, and returns `true` to let the data connection in. It is not awaited: any other answer, a promise too, refuses the connection. `false` as the option lets anyone in.  
+Pass a function when one client can show up with several addresses, such as behind a pool of NAT addresses. It gets the remote address of the control connection and that of the data connection, and returns `true` to let the data connection in. It is not awaited: any other answer, a promise too, refuses the connection. `false` as the option lets anyone in. Only `false` does: any other value that is not a function, `null` or an empty string too, leaves the check on.  
 **Default:** `true`
 
 #### `pasv_min`
@@ -283,7 +283,7 @@ Occurs when a client is attempting to login. Here you can resolve the login requ
 - `whitelist`
   - If set, this connection will only be able to use the provided commands
 
-`reject` takes an error object. The client gets a `530` with the message of the error and is disconnected, so each login attempt takes a connection of its own.
+`reject` takes an error object. The client gets a `530` with the message of the error and is disconnected, so each login attempt takes a connection of its own. While a login waits for its answer, a further `PASS` gets a `503` and starts no second one.
 
 ### `client-error`
 

@@ -24,6 +24,8 @@ describe('Limits and drain', function () {
   const log = bunyan.createLogger({name: 'limits-test', level: bunyan.FATAL + 1});
   let server;
   let logins;
+  // How long the server takes over a login, for what a client sends in the meantime.
+  let loginDelay;
   // What the file system of the test hands out for the next RETR and the next STOR.
   let readStream;
   let writeStream;
@@ -48,21 +50,26 @@ describe('Limits and drain', function () {
     }, options));
     server.on('login', ({connection, password}, resolve, reject) => {
       logins++;
-      if (password !== 'test') return reject(new Error('Access denied'));
-      ['RETR', 'STOR'].forEach((command) => connection.on(command, (err) => transfers.push([command, err])));
-      resolve(root ? {root} : {
-        fs: {
-          get: () => ({isDirectory: () => false, size: 0, mtime: new Date()}),
-          read: () => readStream,
-          write: () => writeStream
-        }
-      });
+      const answer = () => {
+        if (password !== 'test') return reject(new Error('Access denied'));
+        ['RETR', 'STOR'].forEach((command) => connection.on(command, (err) => transfers.push([command, err])));
+        resolve(root ? {root} : {
+          fs: {
+            get: () => ({isDirectory: () => false, size: 0, mtime: new Date()}),
+            read: () => readStream,
+            write: () => writeStream
+          }
+        });
+      };
+      if (loginDelay) setTimeout(answer, loginDelay);
+      else answer();
     });
     return server.listen();
   }
 
   afterEach(() => {
     root = undefined;
+    loginDelay = undefined;
     return server && server.close();
   });
 
@@ -229,6 +236,36 @@ describe('Limits and drain', function () {
       client.socket.write('USER test\r\nPASS wrong\r\nPASS wrong\r\nPASS wrong\r\n');
       await client.waitForClose();
       await delay(50);
+      expect(logins).to.equal(1);
+    });
+
+    it('starts no second login while one is being checked', async () => {
+      loginDelay = 100;
+      await startServer();
+      const client = connect();
+      await client.waitFor(/^220/m);
+      client.send('USER test');
+      await client.waitFor(/^331/m);
+      client.send('PASS wrong');
+      await delay(20);
+      client.send('PASS test');
+      await client.waitFor(/^503 /m);
+      await client.waitForClose();
+      await delay(150);
+      expect(logins).to.equal(1);
+      expect(client.text).to.not.match(/^230/m);
+    });
+
+    it('takes no password while the login of an anonymous user is being checked', async () => {
+      loginDelay = 100;
+      await startServer({anonymous: true});
+      const client = connect();
+      await client.waitFor(/^220/m);
+      client.send('USER anonymous');
+      await delay(20);
+      client.send('PASS test');
+      await client.waitFor(/^503 /m);
+      await delay(150);
       expect(logins).to.equal(1);
     });
 

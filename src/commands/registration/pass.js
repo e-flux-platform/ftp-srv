@@ -3,6 +3,8 @@ module.exports = {
   handler: function ({log, command} = {}) {
     if (!this.username) return this.reply(503);
     if (this.authenticated) return this.reply(202);
+    // One login at a time: a password that arrives while another is being checked starts no second one.
+    if (this._loggingIn) return this.reply(503);
 
     // 332 : require account name (ACCT)
 

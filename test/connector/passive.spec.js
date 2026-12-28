@@ -4,6 +4,8 @@ const sinon = require('sinon');
 
 const Promise = require('bluebird');
 const net = require('net');
+const tls = require('tls');
+const fs = require('fs');
 const bunyan = require('bunyan');
 
 const PassiveConnector = require('../../src/connector/passive');
@@ -159,6 +161,17 @@ describe('Connector - Passive //', function () {
       });
     });
 
+    [null, 0, ''].forEach((value) => {
+      it(`is dropped when pasv_peer_check is ${JSON.stringify(value)}: only false turns the check off`, function () {
+        mockConnection.server.options = {pasv_peer_check: value};
+        return connectFromElsewhere()
+        .then((closed) => {
+          expect(closed).to.equal(true);
+          expect(passive.dataSocket).to.equal(null);
+        });
+      });
+    });
+
     it('is accepted when the pasv_peer_check function says so', function () {
       const seen = [];
       mockConnection.server.options = {
@@ -183,6 +196,64 @@ describe('Connector - Passive //', function () {
       .then((closed) => {
         expect(closed).to.equal(true);
         expect(passive.dataSocket).to.equal(null);
+      });
+    });
+  });
+
+  describe('on a TLS listener', function () {
+    const certificate = {
+      key: fs.readFileSync(`${__dirname}/../cert/server.key`),
+      cert: fs.readFileSync(`${__dirname}/../cert/server.crt`)
+    };
+    let passive;
+    // Connects with TLS and tells whether the handshake was made, whether the server closed the connection and what
+    // the connector held while the client was still there.
+    function connectWithTls() {
+      mockConnection.secure = true;
+      mockConnection.server.options = {tls: certificate};
+      passive = new PassiveConnector(mockConnection);
+      return passive.setupServer()
+      .then(() => new Promise((resolve) => {
+        const result = {secured: false, closed: false};
+        const socket = tls.connect({port: passive.dataServer.address().port, host, rejectUnauthorized: false});
+        socket.on('error', () => {});
+        socket.once('secureConnect', () => {
+          result.secured = true;
+        });
+        socket.once('close', () => {
+          result.closed = true;
+        });
+        setTimeout(() => {
+          result.dataSocket = passive.dataSocket;
+          result.listening = Boolean(passive.dataServer && passive.dataServer.listening);
+          socket.destroy();
+          resolve(result);
+        }, 200);
+      }));
+    }
+    afterEach(() => {
+      passive.end();
+      delete mockConnection.secure;
+      delete mockConnection.server.options;
+    });
+
+    it('accepts a connection from the address of the control connection', function () {
+      return connectWithTls()
+      .then(({secured, closed, dataSocket}) => {
+        expect(secured).to.equal(true);
+        expect(closed).to.equal(false);
+        expect(dataSocket.connected).to.equal(true);
+      });
+    });
+
+    it('drops a connection from another address before its handshake, and waits on', function () {
+      sandbox.stub(mockConnection.commandSocket, 'remoteAddress').value('10.0.0.1');
+      return connectWithTls()
+      .then(({secured, closed, dataSocket, listening}) => {
+        expect(secured).to.equal(false);
+        expect(closed).to.equal(true);
+        expect(dataSocket).to.equal(null);
+        expect(listening).to.equal(true);
       });
     });
   });

@@ -30,6 +30,7 @@ class FtpConnection extends EventEmitter {
     this._buffer = "";
     this._running = 0;
     this._closed = false;
+    this._loggingIn = false;
     this.commandSocket = options.socket;
     this.commandSocket.on("error", (err) => {
       this.log.error(err, "Client error");
@@ -150,6 +151,7 @@ class FtpConnection extends EventEmitter {
   }
 
   login(username, password) {
+    this._loggingIn = true;
     return Promise.try(() => {
       const loginListeners = this.server.listeners("login");
       if (!loginListeners || !loginListeners.length) {
@@ -167,6 +169,8 @@ class FtpConnection extends EventEmitter {
       this.commands.blacklist = _.concat(this.commands.blacklist, blacklist);
       this.commands.whitelist = _.concat(this.commands.whitelist, whitelist);
       this.fs = fs || new FileSystem(this, { root, cwd });
+    }).finally(() => {
+      this._loggingIn = false;
     });
   }
 
