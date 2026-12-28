@@ -80,7 +80,9 @@ class FileSystem {
   write(fileName, {append = false, start = undefined} = {}) {
     const {fsPath, clientPath} = this._resolvePath(fileName);
     const stream = createWriteStream(fsPath, {flags: !append ? 'w+' : 'a+', start});
-    stream.once('error', () => fsAsync.unlink(fsPath));
+    // An upload that fails leaves no part of a file, but an append or a resumed upload does not take the file that
+    // was there with it.
+    stream.once('error', () => append || start ? undefined : fsAsync.unlink(fsPath));
     stream.once('close', () => stream.end());
     return {
       stream,

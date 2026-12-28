@@ -75,12 +75,20 @@ class FtpConnection extends EventEmitter {
     const messages = _.compact(lines);
     if (!messages.length) return;
     this.log.trace(messages);
+    let upgraded = false;
     return Promise.mapSeries(messages, (message) => {
       // A command that closed the connection, such as a failed login, drops the ones that came with it.
-      if (this._closed) return;
+      if (this._closed || upgraded) return;
+      const clear = !this.secure;
       this._running++;
       clearTimeout(this._idleTimer);
       return Promise.try(() => this.commands.handle(message)).finally(() => {
+        // What came in the clear behind AUTH TLS is no part of the encrypted session: neither the commands that
+        // followed it nor the start of a line.
+        if (clear && this.secure) {
+          upgraded = true;
+          this._buffer = "";
+        }
         this._running--;
         if (this._running === 0) this._restartIdleTimer();
       });

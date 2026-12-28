@@ -176,6 +176,15 @@ describe('Connector - Passive //', function () {
         expect(seen[0][1]).to.match(/127\.0\.0\.1$/);
       });
     });
+
+    it('is dropped when the pasv_peer_check function answers anything but true, such as a promise', function () {
+      mockConnection.server.options = {pasv_peer_check: () => Promise.resolve(false)};
+      return connectFromElsewhere()
+      .then((closed) => {
+        expect(closed).to.equal(true);
+        expect(passive.dataSocket).to.equal(null);
+      });
+    });
   });
 
   it('stops looking for the connection once waitForConnection has timed out', function () {

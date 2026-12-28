@@ -88,7 +88,7 @@ When clients reach the server through different addresses, pass a function inste
 
 Who may make the data connection of a passive transfer. By default only the address of the control connection may: without that, whoever connects to the passive port first gets the transfer. A connection from another address is dropped, and the listener waits on for the client.
 
-Pass a function when one client can show up with several addresses, such as behind a pool of NAT addresses. It gets the remote address of the control connection and that of the data connection, and returns whether to let the data connection in. `false` lets anyone in.  
+Pass a function when one client can show up with several addresses, such as behind a pool of NAT addresses. It gets the remote address of the control connection and that of the data connection, and returns `true` to let the data connection in. It is not awaited: any other answer, a promise too, refuses the connection. `false` as the option lets anyone in.  
 **Default:** `true`
 
 #### `pasv_min`

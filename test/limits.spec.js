@@ -3,6 +3,10 @@ const {expect} = require('chai');
 const sinon = require('sinon');
 const bunyan = require('bunyan');
 const net = require('net');
+const tls = require('tls');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const EventEmitter = require('events');
 const {PassThrough, Readable, Writable} = require('stream');
 
@@ -25,6 +29,12 @@ describe('Limits and drain', function () {
   let writeStream;
   // The transfers the connections reported, as [command, error].
   let transfers;
+  // A directory for the file system of the library itself, in place of the one of the test.
+  let root;
+  const certificate = {
+    key: fs.readFileSync(`${__dirname}/cert/server.key`),
+    cert: fs.readFileSync(`${__dirname}/cert/server.crt`)
+  };
 
   function startServer(options = {}) {
     logins = 0;
@@ -40,7 +50,7 @@ describe('Limits and drain', function () {
       logins++;
       if (password !== 'test') return reject(new Error('Access denied'));
       ['RETR', 'STOR'].forEach((command) => connection.on(command, (err) => transfers.push([command, err])));
-      resolve({
+      resolve(root ? {root} : {
         fs: {
           get: () => ({isDirectory: () => false, size: 0, mtime: new Date()}),
           read: () => readStream,
@@ -51,7 +61,10 @@ describe('Limits and drain', function () {
     return server.listen();
   }
 
-  afterEach(() => server && server.close());
+  afterEach(() => {
+    root = undefined;
+    return server && server.close();
+  });
 
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -153,6 +166,47 @@ describe('Limits and drain', function () {
       await client.waitFor(/^200/m);
       client.socket.write('ST\r\n');
       await client.waitFor(/^215/m);
+    });
+  });
+
+  describe('AUTH TLS', function () {
+    beforeEach(() => startServer({tls: certificate}));
+
+    // The encrypted session of a client that was told 234.
+    async function upgrade(client) {
+      const socket = tls.connect({socket: client.socket, rejectUnauthorized: false});
+      const session = {text: ''};
+      socket.setEncoding('utf8');
+      socket.on('data', (chunk) => {
+        session.text += chunk;
+      });
+      socket.on('error', () => {});
+      await new Promise((resolve) => socket.once('secureConnect', resolve));
+      session.write = (text) => socket.write(text);
+      session.waitFor = (pattern) => until(() => pattern.test(session.text), `${pattern} in "${session.text}"`);
+      return session;
+    }
+
+    it('does not join what came in the clear behind it to the first encrypted command', async () => {
+      const client = connect();
+      await client.waitFor(/^220/m);
+      client.socket.write('AUTH TLS\r\nSY');
+      await client.waitFor(/^234/m);
+      const session = await upgrade(client);
+      session.write('ST\r\n');
+      await session.waitFor(/^\d{3} /m);
+      expect(session.text).to.not.match(/^215/m);
+    });
+
+    it('drops a command that came in the clear behind it', async () => {
+      const client = connect();
+      await client.waitFor(/^220/m);
+      client.socket.write('AUTH TLS\r\nSYST\r\n');
+      await client.waitFor(/^234/m);
+      const session = await upgrade(client);
+      session.write('NOOP\r\n');
+      await session.waitFor(/^200/m);
+      expect(session.text).to.not.match(/^215/m);
     });
   });
 
@@ -270,6 +324,30 @@ describe('Limits and drain', function () {
       await second.waitFor(/^421 /m);
       await second.waitForClose();
       expect(second.text).to.not.match(/^220/m);
+    });
+
+    it('refuses them on a TLS listener too, without a connection of the server', async () => {
+      await startServer({url: `ftps://${HOST}:${PORT}`, tls: certificate, max_connections_per_ip: 1});
+      const open = () => {
+        const client = {text: '', closed: false};
+        client.socket = tls.connect({host: HOST, port: PORT, rejectUnauthorized: false});
+        client.socket.setEncoding('utf8');
+        client.socket.on('data', (chunk) => {
+          client.text += chunk;
+        });
+        client.socket.on('error', () => {});
+        client.socket.on('close', () => {
+          client.closed = true;
+        });
+        return client;
+      };
+      const first = open();
+      await until(() => /^220/m.test(first.text), 'the greeting');
+      const second = open();
+      await until(() => second.closed, 'the second connection to close');
+      expect(second.text).to.equal('');
+      expect(Object.keys(server.connections)).to.have.length(1);
+      first.socket.destroy();
     });
 
     it('survives a client that is gone before it is told so', async () => {
@@ -397,6 +475,45 @@ describe('Limits and drain', function () {
       await until(() => writeStream.destroyed, 'the destination to be closed');
       await until(() => transfers.length === 1, 'the transfer to be reported');
       expect(transfers[0][1]).to.be.an('error');
+    });
+
+    describe('with the file system of the library', function () {
+      let file;
+
+      // An upload onto a file that holds "kept", cut off by the close of its control connection.
+      async function cutOff(...commands) {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'ftp-srv-'));
+        file = path.join(root, 'file');
+        fs.writeFileSync(file, 'kept');
+        await startServer();
+        const client = await login();
+        const data = await connectData(await passivePort(client));
+        commands.forEach((command) => client.send(command));
+        await client.waitFor(/^150/m);
+        data.socket.write('more');
+        await until(() => fs.readFileSync(file).includes('more'), 'the first part');
+        client.socket.destroy();
+        await until(() => transfers.length === 1, 'the transfer to be reported');
+        // Time for the removal of the file, which nothing reports.
+        await delay(100);
+      }
+
+      afterEach(() => fs.rmSync(root, {recursive: true, force: true}));
+
+      it('keeps the file of an append that is cut off', async () => {
+        await cutOff('APPE file');
+        expect(fs.readFileSync(file, 'utf8')).to.equal('keptmore');
+      });
+
+      it('keeps the file of a resumed upload that is cut off', async () => {
+        await cutOff('REST 4', 'STOR file');
+        expect(fs.existsSync(file)).to.equal(true);
+      });
+
+      it('removes what a new upload left when it is cut off', async () => {
+        await cutOff('STOR file');
+        expect(fs.existsSync(file)).to.equal(false);
+      });
     });
 
     it('still completes an upload whose client closes its data connection at the end', async () => {

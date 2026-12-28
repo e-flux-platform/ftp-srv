@@ -39,13 +39,14 @@ class Passive extends Connector {
 
   // Whether a data connection may come from this address. By default it has to be the address of the control
   // connection, or anyone who finds the port first gets the transfer. `pasv_peer_check` can be a function for the
-  // setups where one client shows up with several addresses, or false.
+  // setups where one client shows up with several addresses, or false. Only `true` from the function lets a
+  // connection in, so one that answers with a promise lets none in.
   allows(remoteAddress) {
     const check = _.get(this.server, "options.pasv_peer_check", true);
     if (!check) return true;
     try {
       const controlAddress = this.connection.commandSocket.remoteAddress;
-      if (typeof check === "function") return !!check(controlAddress, remoteAddress);
+      if (typeof check === "function") return check(controlAddress, remoteAddress) === true;
       return ip.isEqual(controlAddress, remoteAddress);
     } catch (err) {
       this.log.error(err, "Could not compare the addresses of a data connection");
