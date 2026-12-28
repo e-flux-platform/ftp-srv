@@ -141,4 +141,9 @@ function startFtpServer(_state) {
 
   ftpServer.on('login', checkLogin);
   ftpServer.listen();
+
+  const quit = () => ftpServer.close().finally(() => process.exit(0));
+  process.once('SIGTERM', quit);
+  process.once('SIGINT', quit);
+  process.once('SIGQUIT', quit);
 }

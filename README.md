@@ -84,6 +84,13 @@ If not provided, clients can only connect using an `Active` connection.
 
 When clients reach the server through different addresses, pass a function instead. It gets the remote address of the client and returns the address to reply with, or a promise of it. It is also called for local clients, which otherwise get their own address.
 
+#### `pasv_peer_check`
+
+Who may make the data connection of a passive transfer. By default only the address of the control connection may: without that, whoever connects to the passive port first gets the transfer. A connection from another address is dropped, and the listener waits on for the client.
+
+Pass a function when one client can show up with several addresses, such as behind a pool of NAT addresses. It gets the remote address of the control connection and that of the data connection, and returns `true` to let the data connection in. It is not awaited: any other answer, a promise too, refuses the connection. `false` as the option lets anyone in. Only `false` does: any other value that is not a function, `null` or an empty string too, leaves the check on.  
+**Default:** `true`
+
 #### `pasv_min`
 
 Tne starting port to accept passive connections.  
@@ -142,8 +149,39 @@ A [bunyan logger](https://github.com/trentm/node-bunyan) instance. Created by de
 
 #### `timeout`
 
-Sets the timeout (in ms) after that an idle connection is closed by the server  
+Sets the timeout (in ms) after that an idle connection is closed by the server. A connection is idle while it has no command running, so a transfer can take as long as it needs.  
 **Default:** `0`
+
+#### `login_timeout`
+
+The time (in ms) a client has to log in, counted from its connection. `0` is no limit.  
+**Default:** `0`
+
+#### `data_timeout`
+
+The time (in ms) a passive data connection may go without a byte moving before it is closed, which ends its transfer. `0` is no limit.  
+**Default:** `0`
+
+#### `max_line_length`
+
+The longest command line a client may send, in characters. A client that sends more gets a `500` and is disconnected. `0` is no limit.  
+**Default:** `4096`
+
+#### `max_connections`
+
+The number of control connections the server accepts at a time. Further ones are closed as they come in. `0` is no limit.  
+**Default:** `0`
+
+#### `max_connections_per_ip`
+
+The number of control connections one remote address may have at a time. Further ones get a `421` and are closed. `0` is no limit.  
+**Default:** `0`
+
+### `ftpServer.drain({timeout, idle})`
+
+Stops listening and lets every client finish what it is doing. A transfer runs to its end, and a client can go on to quit, or to start the transfer it logged in for. A client that sends no command for `idle` ms (default `5000`) gets a `421` and is disconnected. With a `timeout` (in ms), the clients that are left after it are disconnected. Returns a promise that resolves when no client is left.
+
+The library does not listen for the signals of the process. A program that wants to stop on `SIGTERM` calls `drain()` or `close()` itself.
 
 ## CLI
 
@@ -245,7 +283,7 @@ Occurs when a client is attempting to login. Here you can resolve the login requ
 - `whitelist`
   - If set, this connection will only be able to use the provided commands
 
-`reject` takes an error object
+`reject` takes an error object. The client gets a `530` with the message of the error and is disconnected, so each login attempt takes a connection of its own. While a login waits for its answer, a further `PASS` gets a `503` and starts no second one.
 
 ### `client-error`
 

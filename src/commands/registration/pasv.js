@@ -10,6 +10,7 @@ module.exports = {
       return this.reply(502);
     }
 
+    this.connector.end();
     this.connector = new PassiveConnector(this);
     return this.connector.setupServer()
     .then((server) => {

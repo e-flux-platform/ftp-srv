@@ -10,6 +10,7 @@ describe(CMD, function () {
   };
   const mockClient = {
     reply: () => Promise.resolve(),
+    close: () => Promise.resolve(),
     server: {options: {}},
     login: () => Promise.resolve()
   };
@@ -22,6 +23,7 @@ describe(CMD, function () {
     mockClient.server.options = {};
 
     sandbox.spy(mockClient, 'reply');
+    sandbox.spy(mockClient, 'close');
     sandbox.spy(mockClient, 'login');
   });
   afterEach(() => {
@@ -42,6 +44,7 @@ describe(CMD, function () {
     .then(() => {
       expect(mockClient.reply.args[0][0]).to.equal(230);
       expect(mockClient.login.callCount).to.equal(1);
+      expect(mockClient.close.callCount).to.equal(0);
     });
   });
 
@@ -92,6 +95,7 @@ describe(CMD, function () {
     .then(() => {
       expect(mockClient.reply.args[0][0]).to.equal(530);
       expect(mockClient.login.callCount).to.equal(1);
+      expect(mockClient.close.args).to.eql([[0]]);
     });
   });
 

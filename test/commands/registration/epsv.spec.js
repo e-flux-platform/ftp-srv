@@ -8,7 +8,8 @@ const CMD = 'EPSV';
 describe(CMD, function () {
   let sandbox;
   const mockClient = {
-    reply: () => Promise.resolve()
+    reply: () => Promise.resolve(),
+    connector: {end: () => {}}
   };
   const cmdFn = require(`../../../src/commands/registration/${CMD.toLowerCase()}`).handler.bind(mockClient);
 

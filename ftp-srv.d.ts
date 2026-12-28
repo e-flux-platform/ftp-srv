@@ -1,3 +1,4 @@
+import * as net from 'net'
 import * as tls from 'tls'
 import { Stats } from 'fs'
 import { EventEmitter } from 'events';
@@ -51,6 +52,8 @@ export class FtpConnection extends EventEmitter {
 	readonly ip: string;
 	restByteCount: number | undefined;
 	secure: boolean
+	username?: string;
+	authenticated?: boolean;
 
 	close (code: number, message: number): Promise<any>
 	login (username: string, password: string): Promise<any>
@@ -63,6 +66,7 @@ export interface FtpServerOptions {
     pasv_min?: number,
     pasv_max?: number,
     pasv_url?: string | ((remoteAddress: string) => string | Promise<string>),
+    pasv_peer_check?: boolean | ((controlAddress: string, dataAddress: string) => boolean),
     greeting?: string | string[],
     tls?: tls.SecureContextOptions | false,
     anonymous?: boolean,
@@ -70,13 +74,26 @@ export interface FtpServerOptions {
     whitelist?: Array<string>,
     file_format?: (stat: Stats) => string | Promise<string> | "ls" | "ep",
 	log?: any,
-	timeout?: number
+	timeout?: number,
+	login_timeout?: number,
+	data_timeout?: number,
+	max_line_length?: number,
+	max_connections?: number,
+	max_connections_per_ip?: number
 }
 
 export class FtpServer extends EventEmitter {
     constructor(options?: FtpServerOptions);
 
     readonly isTLS: boolean;
+
+    /** The listener of the control connections. */
+    readonly server: net.Server;
+
+    /** The control connections, by their id. */
+    readonly connections: {[id: string]: FtpConnection};
+
+    readonly draining: boolean;
 
     listen(): any;
 
@@ -97,6 +114,8 @@ export class FtpServer extends EventEmitter {
     disconnectClient(id: string): Promise<any>;
 
     close(): any;
+
+    drain(options?: {timeout?: number, idle?: number}): Promise<any>;
 
 	on(event: "login", listener: (
 		data: {
@@ -129,6 +148,13 @@ export class FtpServer extends EventEmitter {
 		}
 	) => void): this;
 }
+
+export const ftpErrors: {
+    GeneralError: new (message: string, code?: number) => Error;
+    SocketError: new (message: string, code?: number) => Error;
+    FileSystemError: new (message: string, code?: number) => Error;
+    ConnectorError: new (message: string, code?: number) => Error;
+};
 
 export {FtpServer as FtpSrv};
 export default FtpServer;

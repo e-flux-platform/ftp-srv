@@ -2,7 +2,6 @@ const net = require('net');
 const errors = require('../errors');
 
 const MAX_PORT = 65535;
-const MAX_PORT_CHECK_ATTEMPT = 15;
 
 function* portNumberGenerator(min, max = MAX_PORT) {
   let current = min;
@@ -14,7 +13,8 @@ function* portNumberGenerator(min, max = MAX_PORT) {
   }
 }
 
-function getNextPortFactory(host, portMin, portMax, maxAttempts = MAX_PORT_CHECK_ATTEMPT) {
+// By default every port of the range is tried once before giving up.
+function getNextPortFactory(host, portMin, portMax, maxAttempts = Math.min(portMax || MAX_PORT, MAX_PORT) - portMin + 1) {
   const nextPortNumber = portNumberGenerator(portMin, portMax);
 
   return () => new Promise((resolve, reject) => {

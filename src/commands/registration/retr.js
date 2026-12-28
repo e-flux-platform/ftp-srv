@@ -8,9 +8,13 @@ module.exports = {
 
     const filePath = command.arg;
     const mode = this.connector.type;
+    let socket;
     this.reply(150).then(() => this.connector.socket && this.connector.socket.resume())
     return this.connector.waitForConnection()
-      .tap(() => this.commandSocket.pause())
+      .tap(() => {
+        socket = this.connector.socket;
+        this.commandSocket.pause();
+      })
       .then(() => Promise.try(() => this.fs.read(filePath, { start: this.restByteCount })))
       .then((fsResponse) => {
         let { stream, clientPath } = fsResponse;
@@ -26,16 +30,19 @@ module.exports = {
         };
 
         const eventsPromise = new Promise((resolve, reject) => {
+          // A data connection can go away without an error: its client closed it, or the control connection is gone.
+          const closed = () => reject(new Error('Data connection closed'));
+          if (!socket || socket.destroyed) return closed();
+
           stream.on('data', (data) => {
-            if (stream) stream.pause();
-            if (this.connector.socket) {
-              this.connector.socket.write(data, () => stream && stream.resume());
-            }
+            stream.pause();
+            socket.write(data, () => stream.resume());
           });
           stream.once('end', () => resolve());
-          stream.once('error', destroyConnection(this.connector.socket, reject));
+          stream.once('error', destroyConnection(socket, reject));
 
-          this.connector.socket.once('error', destroyConnection(stream, reject));
+          socket.once('error', destroyConnection(stream, reject));
+          socket.once('close', closed);
         });
 
         this.restByteCount = 0;

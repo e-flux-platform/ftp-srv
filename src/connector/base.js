@@ -47,7 +47,10 @@ class Connector {
     this.closeServer();
 
     this.type = false;
-    this.connection.connector = new Connector(this);
+    // A connector can end late, when its server has closed, and the connection may have another one by then.
+    if (this.connection.connector === this) {
+      this.connection.connector = new Connector(this.connection);
+    }
   }
 }
 module.exports = Connector;

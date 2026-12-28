@@ -17,7 +17,8 @@ describe(CMD, function () {
     client = {
       ip: '10.0.0.10',
       server: {options: {pasv_url: '192.0.2.1'}},
-      reply: sandbox.stub().resolves()
+      reply: sandbox.stub().resolves(),
+      connector: {end: sandbox.spy()}
     };
     sandbox.stub(PassiveConnector.prototype, 'setupServer').resolves({
       address: () => ({port: 12345})
@@ -36,6 +37,14 @@ describe(CMD, function () {
   it('// successful | pasv_url is a string', () => {
     return pasv().then(() => {
       expect(client.reply.args[0]).to.eql([227, 'PASV OK (192,0,2,1,48,57)']);
+    });
+  });
+
+  it('// successful | ends the connector of an earlier PASV', () => {
+    const earlier = client.connector;
+    return pasv().then(() => {
+      expect(earlier.end.callCount).to.equal(1);
+      expect(client.connector).to.be.instanceOf(PassiveConnector);
     });
   });
 

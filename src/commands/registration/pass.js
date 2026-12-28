@@ -3,6 +3,8 @@ module.exports = {
   handler: function ({log, command} = {}) {
     if (!this.username) return this.reply(503);
     if (this.authenticated) return this.reply(202);
+    // One login at a time: a password that arrives while another is being checked starts no second one.
+    if (this._loggingIn) return this.reply(503);
 
     // 332 : require account name (ACCT)
 
@@ -14,7 +16,9 @@ module.exports = {
     })
     .catch((err) => {
       log.error(err);
-      return this.reply(530, err.message || 'Authentication failed');
+      // No second try on the same connection: a client that guesses has to connect again for each one.
+      return this.reply(530, err.message || 'Authentication failed')
+      .then(() => this.close(0));
     });
   },
   syntax: '{{cmd}} <password>',
