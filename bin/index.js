@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const yargs = require('yargs');
+const {hideBin} = require('yargs/helpers');
 const path = require('path');
 
 const FtpSrv = require('../src');
@@ -11,7 +12,7 @@ const state = setupState(args);
 startFtpServer(state);
 
 function setupYargs() {
-  return yargs
+  return yargs(hideBin(process.argv))
     .option('credentials', {
       alias: 'c',
       describe: 'Load user & pass from json file',
